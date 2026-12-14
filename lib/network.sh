@@ -232,3 +232,162 @@ net_ufw_dhcp_rule() {
 net_ufw_allows_dhcp() {
     [[ $(net_ufw_dhcp_rule "$1") == broad ]]
 }
+
+# ---------------------------------------------------------------------------
+# The DHCP options: the cable carries the stream, not the tablet's internet
+# ---------------------------------------------------------------------------
+#
+# NetworkManager's shared mode runs dnsmasq, and dnsmasq advertises itself as the
+# router and the DNS server of the link unless it is told otherwise. The tablet
+# then treats the cable as its way out, every packet it sends to the internet is
+# dropped by the default-deny firewall, and iPadOS concludes that it is online
+# when it is not: a development build lands on the tablet and then refuses to
+# open because its developer profile cannot be verified.
+#
+# Advertising neither option leaves the tablet with the Wi-Fi it already had,
+# while the on-link route to the USB subnet still carries the stream. There is no
+# NAT to set up, no forwarding, nothing new open on the host, and the stream does
+# not share the cable with the tablet's browsing.
+#
+# NetworkManager passes `--conf-dir` pointing at this directory to the dnsmasq of
+# every shared connection, which is what makes one small file enough.
+IVM_DNSMASQ_SHARED_DIR=${IVM_DNSMASQ_SHARED_DIR:-/etc/NetworkManager/dnsmasq-shared.d}
+IVM_DHCP_SCOPE_CONF=${IVM_DHCP_SCOPE_CONF:-$IVM_DNSMASQ_SHARED_DIR/99-ivm-usb-cable-only.conf}
+
+# The file NetworkManager reads. The comments are part of it on purpose: this is
+# a root-owned file that someone will find years later and wonder about.
+net_dhcp_scope_content() {
+    cat <<'EOF'
+# Written by ipad-virtual-monitor (ivm net up).
+#
+# The cable carries the video stream, not the tablet's internet. Without these
+# two lines dnsmasq advertises this host as the tablet's router and DNS server,
+# the tablet sends its internet traffic here, and the default-deny firewall
+# drops it. iPadOS then believes it is online, cannot reach Apple, and refuses
+# to verify a developer profile, so an app installed from a development build
+# does not open.
+#
+# An option with no value is not sent, so the tablet keeps the Wi-Fi and the
+# router it already had, while the on-link route to this subnet still carries
+# Moonlight.
+#
+# NetworkManager reads this directory for every shared connection on the
+# machine, not only for the iPad.
+dhcp-option=3
+dhcp-option=6
+EOF
+}
+
+# True when the file is exactly the one this tool writes. Content, not mtime: an
+# older copy from the same tool in an older format is still a file to replace.
+net_dhcp_scope_ok() {
+    [[ -r $IVM_DHCP_SCOPE_CONF ]] || return 1
+    [[ $(<"$IVM_DHCP_SCOPE_CONF") == "$(net_dhcp_scope_content)" ]]
+}
+
+# What the link does with the tablet's internet, from the configuration:
+#
+#   cable-only  no gateway and no DNS are advertised
+#   internet    the host is advertised as the gateway
+#   unknown     the file exists but cannot be read
+net_dhcp_scope_state() {
+    if [[ ! -e $IVM_DHCP_SCOPE_CONF ]]; then
+        printf 'internet'
+    elif [[ ! -r $IVM_DHCP_SCOPE_CONF ]]; then
+        printf 'unknown'
+    elif net_dhcp_scope_ok; then
+        printf 'cable-only'
+    else
+        printf 'internet'
+    fi
+    return 0
+}
+
+# The dnsmasq that NetworkManager started for a shared connection, or nothing.
+# The PID file names the interface and is world-readable; the process list is the
+# fallback for versions that put it somewhere else.
+net_shared_dnsmasq_pid() {
+    local iface=$1 pid='' file=/run/nm-dnsmasq-$iface.pid
+    if [[ -r $file ]]; then
+        pid=$(<"$file")
+        if [[ $pid =~ ^[0-9]+$ && -d /proc/$pid ]]; then
+            printf '%s' "$pid"
+            return 0
+        fi
+    fi
+    have pgrep || return 1
+    pid=$(pgrep -f -- "--pid-file=$file" 2>/dev/null | awk 'NR == 1 { print }')
+    [[ -n $pid ]] || return 1
+    printf '%s' "$pid"
+}
+
+# The command line of that process, which is where the --conf-dir it was given
+# appears. Returns non-zero when the process cannot be found.
+net_shared_dnsmasq_args() {
+    local pid
+    pid=$(net_shared_dnsmasq_pid "$1") || return 1
+    [[ -r /proc/$pid/cmdline ]] || return 1
+    tr '\0' ' ' <"/proc/$pid/cmdline"
+}
+
+# Modification time of a path, in seconds since the epoch.
+net_path_mtime() {
+    local value
+    value=$(stat -c %Y -- "$1" 2>/dev/null) || return 1
+    [[ $value =~ ^[0-9]+$ ]] || return 1
+    printf '%s' "$value"
+}
+
+# When a process started, in seconds since the epoch. /proc/<pid>/stat keeps the
+# command name in parentheses, and it can contain spaces, so everything up to the
+# last `)` goes first; the start time is field 22 of the original line.
+net_pid_start_epoch() {
+    local pid=$1 ticks btime field
+    [[ -r /proc/$pid/stat ]] || return 1
+    field=$(awk '{ sub(/^.*\) /, ""); print $20 }' "/proc/$pid/stat" 2>/dev/null)
+    btime=$(awk '/^btime/ { print $2 }' /proc/stat 2>/dev/null)
+    ticks=$(getconf CLK_TCK 2>/dev/null) || ticks=100
+    [[ $field =~ ^[0-9]+$ && $btime =~ ^[0-9]+$ && $ticks =~ ^[0-9]+$ ]] || return 1
+    ((ticks > 0)) || return 1
+    printf '%s' $((btime + field / ticks))
+}
+
+# Whether the running dnsmasq predates the file, which is the only case in which
+# the configuration is on disk but not in effect: dnsmasq reads the directory
+# once, when it starts.
+#
+#   0  the file was there when the server started
+#   1  the server started before the file was written
+#   2  cannot tell (no process, no file, no /proc)
+net_dhcp_scope_loaded() {
+    local iface=$1 pid start mtime
+    [[ -r $IVM_DHCP_SCOPE_CONF ]] || return 2
+    pid=$(net_shared_dnsmasq_pid "$iface") || return 2
+    start=$(net_pid_start_epoch "$pid") || return 2
+    mtime=$(net_path_mtime "$IVM_DHCP_SCOPE_CONF") || return 2
+    # One second of slack: the file is written just before the server starts.
+    if ((start + 1 >= mtime)); then
+        return 0
+    fi
+    return 1
+}
+
+# How many internet-bound packets from the tablet the firewall dropped in the
+# last few minutes: the fingerprint of a tablet that believes the cable is its
+# way out. DNS and HTTPS are the two that matter, because they are what iPadOS
+# needs to verify a developer profile.
+#
+# The kernel log is readable without root on most systems but not on all of
+# them, so an unreadable log is "cannot tell", never "no packets".
+net_peer_internet_attempts() {
+    local iface=$1 peer=$2 minutes=${3:-2} log
+    have journalctl || return 1
+    log=$(LC_ALL=C journalctl -k --since "-$minutes min" --no-pager -o cat 2>/dev/null) || return 1
+    awk -v in_tag="IN=$iface " -v src_tag="SRC=$peer " '
+        index($0, "UFW BLOCK") && index($0, in_tag) && index($0, src_tag) {
+            for (n = 1; n <= NF; n++) {
+                if ($n == "DPT=53" || $n == "DPT=443") { hits++; break }
+            }
+        }
+        END { print hits + 0 }' <<<"$log"
+}

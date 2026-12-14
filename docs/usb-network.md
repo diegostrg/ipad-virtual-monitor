@@ -186,6 +186,80 @@ DHCPREQUEST(usb0) 10.42.0.42 ...
 DHCPACK(usb0) 10.42.0.42 ... <ipad-mac> iPad
 ```
 
+## The tablet's internet does not belong on the cable
+
+Symptom: the iPad is plugged in and the stream works, but **an app installed from
+a development build does not open**. iPadOS says it cannot verify the developer
+profile. The tablet looks online and is not.
+
+A shared connection advertises this host as the tablet's gateway and DNS server,
+because that is what "shared" means: NetworkManager starts dnsmasq, and dnsmasq
+offers itself for both. The tablet then sends everything — iCloud, the App Store,
+Apple's profile check — to `10.42.0.1`, and the default-deny firewall drops it.
+The host never loses its own internet: its default route stays on Wi-Fi.
+
+The evidence is in the kernel log:
+
+```bash
+journalctl -k | grep 'UFW BLOCK.*IN=usb0'
+```
+
+```text
+[UFW BLOCK] IN=usb0 ... SRC=10.42.0.42 DST=10.42.0.1 ... PROTO=UDP DPT=53
+[UFW BLOCK] IN=usb0 ... SRC=10.42.0.42 DST=17.253.x.x ... PROTO=TCP DPT=443
+```
+
+The fix is not to open those ports and forward them. The cable exists to carry
+the stream, so the link is configured the other way around: the tablet keeps the
+Wi-Fi it already has, and only the on-link route to `10.42.0.0/24` crosses the
+cable. Two DHCP options are enough:
+
+```ini
+# /etc/NetworkManager/dnsmasq-shared.d/99-ivm-usb-cable-only.conf
+dhcp-option=3
+dhcp-option=6
+```
+
+An option with no value is not sent at all, so the tablet is told neither about a
+gateway nor about a DNS server. It keeps both from its Wi-Fi, and Moonlight still
+reaches `10.42.0.1` because both addresses are on the same subnet.
+
+`ivm net up` writes that file before it activates the connection, because dnsmasq
+reads the directory once, when it starts. Reactivating also makes the tablet ask
+for a fresh lease instead of keeping the old gateway for an hour. `ivm status` and
+`ivm doctor` report which mode the link is in, and — when the kernel log is
+readable — how many internet packets from the tablet the firewall dropped in the
+last two minutes.
+
+Why not NAT: forwarding the tablet's traffic needs `ip_forward`, a forward rule
+and a masquerade rule, it puts the tablet on the host's Wi-Fi (with its bandwidth
+and its latency), and it gives the tablet a path into the host's LAN and every
+other network the host can reach. None of that is needed for a display.
+
+NetworkManager reads this directory for the dnsmasq of **every** shared connection
+on the machine, not only for the iPad. If another interface is shared on purpose
+and it should route internet, that file is the one to change; `ivm net status`
+says when the running server is not reading it.
+
+### When the tablet has no Wi-Fi
+
+Then it has no internet at all, and a development build still will not open its
+app. Turn the tablet's Wi-Fi on. `ivm status` shows the dropped packets while the
+tablet keeps reaching for the internet through the cable.
+
+### The fallback: take the link down
+
+On a NetworkManager that does not read that directory, the gateway stays. There
+is still a way to install and run a development build without unplugging
+anything:
+
+```bash
+ivm net down     # the tablet falls back to its Wi-Fi
+ivm net up       # and the stream comes back
+```
+
+`ivm net status` names that case instead of pretending the link is fine.
+
 ## Verifying connectivity
 
 ```bash
@@ -221,13 +295,17 @@ so the tool derives a plan from the current state, prints the exact commands, an
 asks once before running any of them:
 
 ```text
+  plan write /etc/NetworkManager/dnsmasq-shared.d/99-ivm-usb-cable-only.conf
+       dhcp-option=3
+       dhcp-option=6
   plan sudo nmcli connection modify iPad-USB-Tethering ipv4.method shared ...
   plan sudo tee /etc/NetworkManager/conf.d/99-ivm-usb.conf
        [keyfile]
        unmanaged-devices=interface-name:usb1
   plan sudo ufw allow in on usb0 to any port 67 proto udp
+  plan sudo nmcli connection up iPad-USB-Tethering
 
-Apply 3 command(s) with sudo? [y/N]
+Apply 5 command(s) with sudo? [y/N]
 ```
 
 Three properties are worth knowing:
@@ -236,15 +314,15 @@ Three properties are worth knowing:
   on the interface, whatever its name; a healthy profile produces no command at
   all. Nothing is renamed, recreated or removed.
 - **It reads the result back.** A plan that reports success is followed by the
-  address, the DHCP listener and a ping, so "it ran" and "it works" are not
-  confused.
+  address, the DHCP listener, a ping and the internet mode, so "it ran" and "it
+  works" are not confused.
 - **It refuses to act silently.** `--dry-run` stops after the plan, `--yes`
   applies it without asking, and without a terminal nothing is applied.
 
 `down` deactivates the shared connection and leaves every configuration file in
 place, so the next `net up` (or the next time the cable is plugged in) is
-instant. It exists for testing: if the network layer is not the problem, turning
-it off and on again should not change the symptom.
+instant. It is the fallback for a machine where the DHCP options cannot be
+applied: the tablet falls back to its Wi-Fi, and `net up` brings the cable back.
 
 ## Failure checklist
 

@@ -19,9 +19,13 @@ IVM_FOLLOW_CLIENT=${IVM_FOLLOW_CLIENT:-yes}
 IVM_GRACE=${IVM_GRACE:-20}
 # Desktop notifications, used by the supervisor before it restarts Sunshine.
 IVM_NOTIFY=${IVM_NOTIFY:-yes}
+# Whether the services that `ivm on` starts should also come back with the next
+# login. Off by default: the second screen is a deliberate action, and a machine
+# that is not being used as a tablet display should stay quiet.
+IVM_AUTOSTART=${IVM_AUTOSTART:-no}
 
 # Only these keys are accepted from the file.
-_ivm_config_keys='OUTPUT_NAME SIDE WIDTH HEIGHT FPS SCALE FOLLOW_CLIENT GRACE NOTIFY'
+_ivm_config_keys='OUTPUT_NAME SIDE WIDTH HEIGHT FPS SCALE FOLLOW_CLIENT GRACE NOTIFY AUTOSTART'
 
 # Load the config file, if it exists. Unknown keys are ignored, malformed values
 # are refused with a message naming the key.
@@ -55,6 +59,7 @@ ivm_config_load() {
             FOLLOW_CLIENT) IVM_FOLLOW_CLIENT=$value ;;
             GRACE) IVM_GRACE=$value ;;
             NOTIFY) IVM_NOTIFY=$value ;;
+            AUTOSTART) IVM_AUTOSTART=$value ;;
         esac
     done <"$IVM_CONFIG_FILE"
 
@@ -111,6 +116,13 @@ ivm_config_validate() {
         yes|no) ;;
         *)
             ivm_error "config: NOTIFY must be yes or no, got '$IVM_NOTIFY'"
+            status=$IVM_EXIT_PROBLEMS
+            ;;
+    esac
+    case $IVM_AUTOSTART in
+        yes|no) ;;
+        *)
+            ivm_error "config: AUTOSTART must be yes or no, got '$IVM_AUTOSTART'"
             status=$IVM_EXIT_PROBLEMS
             ;;
     esac

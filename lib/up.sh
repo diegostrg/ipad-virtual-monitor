@@ -20,8 +20,12 @@ ivm_up() {
 Usage: ivm up [--verbose]
 
 Prepares the streaming host: checks the compositor, starts Sunshine, points its
-prep hook at this tool, and makes sure the supervisor is running. It never asks
-for root; whatever needs root is reported with the command to run.
+prep hook at this tool, makes sure the supervisor is running and installs the
+launcher entries. It never asks for root; whatever needs root is reported with
+the command to run.
+
+AUTOSTART in the configuration decides whether the services also come back with
+the next login. It is `no` by default, so nothing runs until you ask for it.
 EOF
                 return "$IVM_EXIT_OK"
                 ;;
@@ -32,6 +36,11 @@ EOF
     ivm_config_load || return "$IVM_EXIT_PROBLEMS"
 
     printf '%sivm up%s\n' "$IVM_C_BOLD" "$IVM_C_RESET"
+    _up_prepare
+}
+
+# The work of `ivm up`, without the header, so `ivm on` can print its own.
+_up_prepare() {
     local failed=0
 
     printf '\n%sHost%s\n' "$IVM_C_BOLD" "$IVM_C_RESET"
@@ -53,6 +62,9 @@ EOF
 
     printf '\n%sSupervisor%s\n' "$IVM_C_BOLD" "$IVM_C_RESET"
     _up_supervisor || failed=1
+
+    printf '\n%sLauncher%s\n' "$IVM_C_BOLD" "$IVM_C_RESET"
+    ivm_launcher_install "$IVM_INVOKED"
 
     printf '\n%sUSB network%s\n' "$IVM_C_BOLD" "$IVM_C_RESET"
     _up_network
@@ -95,6 +107,8 @@ _up_sunshine() {
         ivm_detail "try it by hand: systemctl --user start $unit"
         return 1
     fi
+
+    _up_persist "$unit"
 
     # Collect every change and restart once: each restart drops the session, and
     # doing it twice in a row is both slow and rude.
@@ -197,14 +211,7 @@ _up_supervisor() {
         ivm_ok "installed $unit_file"
     fi
 
-    if systemctl --user is-enabled --quiet ivm-watch 2>/dev/null; then
-        ivm_ok 'the supervisor starts with the session'
-    elif systemctl --user enable ivm-watch 2>/dev/null; then
-        ivm_ok 'the supervisor will start with the session'
-    else
-        ivm_warn 'could not enable the supervisor'
-        ivm_detail 'enable it by hand: systemctl --user enable ivm-watch'
-    fi
+    _up_persist ivm-watch
 
     if systemctl --user is-active --quiet ivm-watch 2>/dev/null; then
         ivm_ok 'the supervisor is running'
@@ -214,6 +221,51 @@ _up_supervisor() {
         ivm_fail 'could not start the supervisor'
         ivm_detail 'start it by hand: systemctl --user start ivm-watch'
         return 1
+    fi
+    return 0
+}
+
+# Whether a unit comes back with the next login.
+#
+# This is a preference, not a side effect: the second screen is something the user
+# turns on when they need it, and a machine that is not being used as a tablet
+# display should not keep a streaming server running. `AUTOSTART=no` is the
+# default, so `ivm on` starts everything now and leaves the next boot alone; `yes`
+# makes it persistent.
+_up_persist() {
+    local unit=$1
+
+    if [[ $IVM_AUTOSTART == yes ]]; then
+        if systemctl --user is-enabled --quiet "$unit" 2>/dev/null; then
+            ivm_ok "$unit starts with the session"
+        elif systemctl --user enable "$unit" 2>/dev/null; then
+            ivm_ok "$unit will start with the session"
+        else
+            ivm_warn "could not enable $unit"
+            ivm_detail "enable it by hand: systemctl --user enable $unit"
+        fi
+        return 0
+    fi
+
+    if ! systemctl --user is-enabled --quiet "$unit" 2>/dev/null; then
+        ivm_ok "$unit stays off until ivm on (AUTOSTART=no)"
+    elif systemctl --user disable "$unit" 2>/dev/null; then
+        ivm_ok "$unit will not start with the session (AUTOSTART=no)"
+    else
+        ivm_warn "could not disable $unit"
+        ivm_detail "disable it by hand: systemctl --user disable $unit"
+    fi
+    return 0
+}
+
+# `off` means off: the next login must not bring any of it back.
+_down_persist() {
+    local unit=$1
+    systemctl --user is-enabled --quiet "$unit" 2>/dev/null || return 0
+    if systemctl --user disable "$unit" 2>/dev/null; then
+        ivm_ok "$unit will not start with the session"
+    else
+        ivm_warn "could not disable $unit"
     fi
     return 0
 }
@@ -256,6 +308,23 @@ _up_network() {
         ivm_ok "$iface $cidr"
         ivm_info 'no address seen from the iPad yet; it appears when it connects'
     fi
+
+    # Where the tablet's internet goes decides whether an app installed from a
+    # development build can open. Changing it needs root, so it is reported with
+    # the command that fixes it instead of being fixed here.
+    case $(net_dhcp_scope_state) in
+        cable-only)
+            ivm_ok 'the iPad keeps its own internet; the cable carries the stream'
+            ;;
+        internet)
+            ivm_warn 'the iPad is told to route its internet through this host, and the firewall drops it'
+            ivm_detail 'a development build installs, then refuses to open: the profile cannot be verified'
+            ivm_detail 'apply the fix with: ivm net up'
+            ;;
+        *)
+            ivm_info 'the iPad internet mode is unknown; check it with: ivm net status'
+            ;;
+    esac
 }
 
 # What to type into Moonlight, so the user does not have to run doctor.
@@ -279,7 +348,11 @@ Usage: ivm down [--all]
 Removes the virtual output and stops the supervisor, so nothing brings it back.
 The Sunshine configuration is left alone: it is ready for the next `ivm up`.
 
-  --all   Also stop Sunshine
+  --all   Also stop Sunshine, and leave neither service coming back with the
+          next login. This is what `ivm off` does.
+
+Nothing here needs root. The USB network stays configured: it is harmless
+without a stream, and taking it down needs root.
 EOF
                 return "$IVM_EXIT_OK"
                 ;;
@@ -289,6 +362,12 @@ EOF
 
     ivm_config_load || return "$IVM_EXIT_PROBLEMS"
     printf '%sivm down%s\n' "$IVM_C_BOLD" "$IVM_C_RESET"
+    _down_prepare "$all"
+}
+
+# The work of `ivm down`, without the header, so `ivm off` can print its own.
+_down_prepare() {
+    local all=${1:-0}
 
     # The supervisor first: otherwise it would remove the output on its own
     # schedule and the messages would interleave.
@@ -331,8 +410,93 @@ EOF
         else
             ivm_info 'Sunshine is not running'
         fi
+        # Off is off: a stopped service that still comes back with the next login
+        # would be a surprise in the morning.
+        _down_persist ivm-watch
+        if unit=$(sunshine_unit); then
+            _down_persist "$unit"
+        fi
     fi
 
-    printf '\nBack with: ivm up\n'
+    printf '\nBack with: ivm on\n'
+    return "$IVM_EXIT_OK"
+}
+
+# The two commands the launcher entries call.
+#
+# They are `up` and `down --all` plus a notification, because a launcher has no
+# terminal: a message printed to stdout would never be seen. Nothing else is
+# different, so a terminal user can use them too.
+ivm_on() {
+    local arg
+    for arg in "$@"; do
+        case $arg in
+            --verbose|-v) IVM_VERBOSE=1 ;;
+            -h|--help)
+                cat <<'EOF'
+Usage: ivm on
+
+Turns the second screen on: the same as `ivm up`, followed by a desktop
+notification with the result. This is what the launcher entry runs, and it needs
+no root and no terminal.
+EOF
+                return "$IVM_EXIT_OK"
+                ;;
+            *) ivm_error "on: unknown argument: $arg"; return "$IVM_EXIT_USAGE" ;;
+        esac
+    done
+
+    ivm_config_load || return "$IVM_EXIT_PROBLEMS"
+    printf '%sivm on%s\n' "$IVM_C_BOLD" "$IVM_C_RESET"
+
+    local rc=0
+    _up_prepare || rc=$?
+    if ((rc)); then
+        ivm_notify 'Second screen: could not start' \
+            'Run ivm doctor in a terminal to see which layer failed.' critical
+        return "$rc"
+    fi
+
+    local hint
+    hint=$(_up_address_hint)
+    if [[ -n $hint ]]; then
+        ivm_notify 'Second screen: on' "Connect from Moonlight${hint}."
+    else
+        ivm_notify 'Second screen: on' 'Plug the iPad in and connect from Moonlight.'
+    fi
+    return "$IVM_EXIT_OK"
+}
+
+ivm_off() {
+    local arg
+    for arg in "$@"; do
+        case $arg in
+            --verbose|-v) IVM_VERBOSE=1 ;;
+            -h|--help)
+                cat <<'EOF'
+Usage: ivm off
+
+Turns the second screen off: the same as `ivm down --all`, followed by a desktop
+notification. Sunshine stops, the virtual output is removed, and neither comes
+back with the next login. This is what the launcher entry runs.
+EOF
+                return "$IVM_EXIT_OK"
+                ;;
+            *) ivm_error "off: unknown argument: $arg"; return "$IVM_EXIT_USAGE" ;;
+        esac
+    done
+
+    ivm_config_load || return "$IVM_EXIT_PROBLEMS"
+    printf '%sivm off%s\n' "$IVM_C_BOLD" "$IVM_C_RESET"
+
+    local rc=0
+    _down_prepare 1 || rc=$?
+    if ((rc)); then
+        ivm_notify 'Second screen: could not stop' \
+            'Run ivm doctor in a terminal to see what is still running.' critical
+        return "$rc"
+    fi
+
+    ivm_notify 'Second screen: off' 'Sunshine and the virtual output are stopped.'
     return "$IVM_EXIT_OK"
 }

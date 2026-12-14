@@ -34,13 +34,20 @@ _net_usage() {
     cat <<'EOF'
 Usage:
   ivm net status [--verbose]     Report the USB network, read-only
-  ivm net up [--dry-run] [--yes] Make it work: profile, NetworkManager, firewall
+  ivm net up [--dry-run] [--yes] Make it work: profile, DHCP options, firewall
   ivm net down [--dry-run] [--yes] Deactivate the shared connection
 
 `up` and `down` print every command they need, then ask once before running it
 as root. --dry-run stops after the plan, --yes applies it without asking (for
 scripts). The configuration is never removed: `down` only takes the network
 down, so the next `up` is instant.
+
+`up` also makes the link cable-only: the tablet keeps its own Wi-Fi for
+internet and uses the cable for the stream alone. That is what lets an app
+installed from a development build verify its profile and open.
+
+`down` exists for the case where that is not possible or not wanted: it takes
+the network off the cable entirely, so the tablet falls back to its Wi-Fi.
 EOF
 }
 
@@ -169,10 +176,25 @@ _net_converge_profile() {
         changed=1
     fi
 
+    # The DHCP options have to be on disk before the dnsmasq of the connection
+    # starts, because dnsmasq reads that directory only once, so this comes
+    # before the activation rather than after it.
+    if ! net_dhcp_scope_ok; then
+        if [[ ! -d $IVM_DNSMASQ_SHARED_DIR ]]; then
+            _net_step "created $IVM_DNSMASQ_SHARED_DIR" \
+                sudo install -d -m 0755 "$IVM_DNSMASQ_SHARED_DIR" || return 1
+        fi
+        _net_file_step "$IVM_DHCP_SCOPE_CONF" "$(net_dhcp_scope_content)" \
+            'told the iPad to keep its own Wi-Fi for internet' || return 1
+        changed=1
+    fi
+
     # A changed profile has to be reactivated for the new method to take effect
-    # and for dnsmasq to start serving DHCP.
+    # and for dnsmasq to start serving DHCP. A changed DHCP option needs the same
+    # reactivation, and it also makes the tablet ask for a fresh lease instead of
+    # keeping the old gateway until the lease expires.
     if ((changed)) || ! net_profile_active "$profile" "$iface"; then
-        _net_step "activated '$profile' on $iface" \
+        _net_step "activated '$profile' on $iface, so the iPad renews its lease" \
             sudo nmcli connection up "$profile" || return 1
     fi
     return 0
@@ -234,6 +256,65 @@ _net_converge_firewall() {
 # ---------------------------------------------------------------------------
 # ivm net status
 # ---------------------------------------------------------------------------
+
+# What the link does with the tablet's internet, and the evidence behind it.
+#
+# Shared by `status` and by the result of `up`, so the two cannot disagree. The
+# configuration alone is not enough: a file that is on disk but was never read,
+# or a tablet that ignores it because its Wi-Fi is off, both look healthy from
+# the file. The dropped packets in the kernel log are the only witness that the
+# tablet is actually sending its internet down the cable.
+_net_report_scope() {
+    local iface=$1 peer=${2:-} state args loaded=0 attempts=0
+    state=$(net_dhcp_scope_state)
+
+    case $state in
+        cable-only)
+            ivm_ok 'cable-only: the iPad keeps its own Wi-Fi for internet'
+            if args=$(net_shared_dnsmasq_args "$iface"); then
+                if [[ $args == *"--conf-dir=$IVM_DNSMASQ_SHARED_DIR"* ]]; then
+                    ivm_detail "the running DHCP server reads $IVM_DHCP_SCOPE_CONF"
+                else
+                    ivm_fail 'the running DHCP server does not read the configuration directory'
+                    ivm_detail "this NetworkManager does not pass --conf-dir=$IVM_DNSMASQ_SHARED_DIR"
+                    ivm_detail 'the iPad sends its internet down the cable and the firewall drops it'
+                    ivm_detail 'until it is fixed, take the link down before installing: ivm net down'
+                fi
+                # A file on disk is not a file in effect: dnsmasq reads the
+                # directory once, when it starts.
+                loaded=0
+                net_dhcp_scope_loaded "$iface" || loaded=$?
+                if ((loaded == 1)); then
+                    ivm_warn 'the DHCP server started before that file was written'
+                    ivm_detail 'it applies on the next activation: ivm net up'
+                fi
+            else
+                ivm_detail 'the DHCP server process is not visible yet'
+            fi
+            ;;
+        internet)
+            ivm_fail 'the iPad is told this host is its gateway, so its internet comes down the cable'
+            ivm_detail 'the firewall drops it: iPadOS believes it is online when it is not'
+            ivm_detail 'a development build installs and then refuses to open: its profile cannot be verified'
+            ivm_detail 'tell it to keep its own Wi-Fi with: ivm net up'
+            ;;
+        *)
+            ivm_warn "cannot read $IVM_DHCP_SCOPE_CONF, so the mode is unknown"
+            ivm_detail 'write it with: ivm net up'
+            ;;
+    esac
+
+    [[ -n $peer ]] || return 0
+    attempts=$(net_peer_internet_attempts "$iface" "$peer" 2) || return 0
+    ((attempts > 0)) || return 0
+    # In `internet` mode this is the consequence already described above.
+    if [[ $state != internet ]]; then
+        ivm_warn "the firewall dropped $attempts internet packet(s) from the iPad in the last 2 minutes"
+        ivm_detail 'the iPad is still reaching for the internet through the cable'
+        ivm_detail 'its Wi-Fi is off, or it kept the previous lease: reconnect the cable or run: ivm net up'
+    fi
+    return 0
+}
 
 _net_status() {
     local arg
@@ -387,9 +468,12 @@ _net_status() {
             ;;
     esac
 
+    ivm_section 'Internet'
+    _net_report_scope "$iface" "$peer"
+
     printf '\n'
     if ((IVM_COUNT_FAIL)); then
-        printf 'The network cannot work in this state; run: ivm net up\n'
+        printf 'The link is not in the mode this tool expects; run: ivm net up\n'
         return "$IVM_EXIT_PROBLEMS"
     fi
     if [[ -z $cidr ]]; then
@@ -596,4 +680,10 @@ _net_verify() {
     else
         ivm_info 'no lease from the iPad yet; unlock it and it will appear'
     fi
+
+    # The mode is the part that decides whether a development build can open its
+    # app, so it is read back with the same check `status` uses.
+    printf '\n'
+    ivm_section 'Internet'
+    _net_report_scope "$iface" "$peer"
 }

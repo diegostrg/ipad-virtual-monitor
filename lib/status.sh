@@ -74,6 +74,28 @@ _status_usb() {
     else
         _status_row 'network' "$iface ${cidr:-without an address}"
     fi
+    _status_internet "$iface" "$peer"
+}
+
+# Where the tablet's internet goes. It is a separate row because the network row
+# only answers "is there an address", and the two have different failure modes:
+# an iPad that is on the cable and online, and one that is on the cable and
+# offline because it decided the cable was its way out.
+_status_internet() {
+    local iface=$1 peer=${2:-} attempts
+
+    if [[ -n $peer ]] && attempts=$(net_peer_internet_attempts "$iface" "$peer" 2); then
+        if ((attempts > 0)); then
+            _status_row 'internet' "dropped by the firewall ($attempts in 2 min); run: ivm net up"
+            return 0
+        fi
+    fi
+
+    case $(net_dhcp_scope_state) in
+        cable-only) _status_row 'internet' 'own Wi-Fi (the cable carries the stream)' ;;
+        internet) _status_row 'internet' 'through this host, dropped; run: ivm net up' ;;
+        *) _status_row 'internet' 'unknown, the DHCP options cannot be read' ;;
+    esac
 }
 
 _status_stream() {
@@ -136,20 +158,31 @@ _status_display() {
 }
 
 _status_supervisor() {
+    local enabled=no active=no unit_file
     if ! have systemctl; then
         _status_row 'supervisor' 'no systemd, so nothing removes the output'
         return 0
     fi
 
-    if ! systemctl --user is-enabled --quiet ivm-watch 2>/dev/null &&
-        ! systemctl --user is-active --quiet ivm-watch 2>/dev/null; then
-        _status_row 'supervisor' 'not installed (ivm up installs it)'
-        return 0
+    unit_file=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/ivm-watch.service
+    if systemctl --user is-enabled --quiet ivm-watch 2>/dev/null; then
+        enabled=yes
+    fi
+    if systemctl --user is-active --quiet ivm-watch 2>/dev/null; then
+        active=yes
     fi
 
-    if systemctl --user is-active --quiet ivm-watch 2>/dev/null; then
-        _status_row 'supervisor' 'running'
-    else
+    # Whether it comes back with the next login is the question AUTOSTART answers,
+    # and it is the difference between "on" and "on until I close the session".
+    if [[ $active == yes && $enabled == yes ]]; then
+        _status_row 'supervisor' 'running, starts with the session'
+    elif [[ $active == yes ]]; then
+        _status_row 'supervisor' 'running for this session only'
+    elif [[ $enabled == yes ]]; then
         _status_row 'supervisor' 'enabled but not running'
+    elif [[ -f $unit_file ]]; then
+        _status_row 'supervisor' 'off (ivm on brings it back)'
+    else
+        _status_row 'supervisor' 'not installed (ivm on installs it)'
     fi
 }

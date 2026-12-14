@@ -315,6 +315,11 @@ _doctor_network() {
             ivm_detail "allow UDP/67 in on $iface if the iPad never gets an address"
             ;;
     esac
+
+    # What the DHCP options do with the tablet's internet. A development build
+    # installs and then refuses to open when the tablet believes the cable is its
+    # way out, so this belongs in the network layer, not in the stream.
+    _net_report_scope "$iface" "$peer"
 }
 
 _doctor_display() {

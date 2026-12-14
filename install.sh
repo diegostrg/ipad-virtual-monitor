@@ -392,7 +392,7 @@ _show_plan() {
     fi
 
     if _compositor_reachable; then
-        _plan 'prepare Sunshine, the prep hook and the supervisor'
+        _plan 'prepare Sunshine, the prep hook, the supervisor and the launcher entries'
     else
         _plan 'skip the streaming host: no Hyprland session reachable'
     fi

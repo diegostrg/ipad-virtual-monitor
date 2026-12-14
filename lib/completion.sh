@@ -77,7 +77,7 @@ _ivm_completion() {
     fi
 
     if ((COMP_CWORD == 1)); then
-        COMPREPLY=($(compgen -W 'up down status net doctor display watch completion version help' -- "$cur"))
+        COMPREPLY=($(compgen -W 'on off up down status net doctor display watch completion version help' -- "$cur"))
         return
     fi
 
@@ -102,7 +102,7 @@ _ivm_completion() {
         watch)
             COMPREPLY=($(compgen -W '--grace --interval --once --help' -- "$cur"))
             ;;
-        up|status)
+        on|up|status)
             COMPREPLY=($(compgen -W '--verbose --help' -- "$cur"))
             ;;
         down)
@@ -113,7 +113,7 @@ _ivm_completion() {
             ;;
         help)
             # `ivm help <command>`: the same list, so the topics are discoverable.
-            COMPREPLY=($(compgen -W 'up down status net doctor display watch completion version help' -- "$cur"))
+            COMPREPLY=($(compgen -W 'on off up down status net doctor display watch completion version help' -- "$cur"))
             ;;
         *)
             COMPREPLY=($(compgen -W '--help' -- "$cur"))
@@ -137,6 +137,8 @@ _ivm() {
 
     local -a commands
     commands=(
+        'on:turn the second screen on (the launcher entry)'
+        'off:turn it off: Sunshine and the output'
         'up:prepare the host: Sunshine, its hook and the supervisor'
         'down:remove the output and stop the supervisor'
         'status:one-screen summary of the current state'
@@ -161,6 +163,8 @@ _ivm() {
             ;;
         argument)
             case $words[1] in
+                on) _ivm_on ;;
+                off) _ivm_off ;;
                 up) _ivm_up ;;
                 down) _ivm_down ;;
                 status) _ivm_status ;;
@@ -175,6 +179,17 @@ _ivm() {
     esac
 }
 
+_ivm_on() {
+    _arguments -s \
+        '--verbose[show the detail behind each check]' \
+        '(- *)'{-h,--help}'[print help]'
+}
+
+_ivm_off() {
+    _arguments -s \
+        '(- *)'{-h,--help}'[print help]'
+}
+
 _ivm_up() {
     _arguments -s \
         '--verbose[show the detail behind each check]' \
@@ -183,7 +198,7 @@ _ivm_up() {
 
 _ivm_down() {
     _arguments -s \
-        '--all[also stop Sunshine]' \
+        '--all[also stop Sunshine, and keep it off at the next login]' \
         '(- *)'{-h,--help}'[print help]'
 }
 
@@ -279,6 +294,8 @@ _completion_fish() {
 complete -c ivm -f
 
 # Commands.
+complete -c ivm -n __fish_use_subcommand -a on -d 'Turn the second screen on'
+complete -c ivm -n __fish_use_subcommand -a off -d 'Turn it off: Sunshine and the output'
 complete -c ivm -n __fish_use_subcommand -a up -d 'Prepare the host: Sunshine, its hook, the supervisor'
 complete -c ivm -n __fish_use_subcommand -a down -d 'Remove the output and stop the supervisor'
 complete -c ivm -n __fish_use_subcommand -a status -d 'One-screen summary of the current state'
@@ -296,7 +313,7 @@ complete -c ivm -s h -l help -d 'Print help'
 complete -c ivm -n __fish_use_subcommand -s v -l version -d 'Print the version'
 
 # `ivm help <command>`.
-complete -c ivm -n '__fish_seen_subcommand_from help' -a 'up down status net doctor display watch completion version help'
+complete -c ivm -n '__fish_seen_subcommand_from help' -a 'on off up down status net doctor display watch completion version help'
 
 # net.
 complete -c ivm -n '__fish_seen_subcommand_from net; and not __fish_seen_subcommand_from status up down help' -a status -d 'Report the USB network, read-only'

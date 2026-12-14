@@ -72,6 +72,13 @@ capture() {
 tmpdir=$(mktemp -d) || exit 1
 trap 'rm -rf -- "$tmpdir"' EXIT
 
+# The DHCP options live in a root-owned directory on a real machine. The tests
+# point the tool at a copy so nothing outside the temporary directory is read.
+IVM_DNSMASQ_SHARED_DIR=$tmpdir/dnsmasq-shared.d
+IVM_DHCP_SCOPE_CONF=$IVM_DNSMASQ_SHARED_DIR/99-ivm-usb-cable-only.conf
+mkdir -p "$IVM_DNSMASQ_SHARED_DIR"
+net_dhcp_scope_content >"$IVM_DHCP_SCOPE_CONF"
+
 # --- quoting ---------------------------------------------------------------
 
 check 'plain words need no quotes' \
@@ -153,6 +160,85 @@ check 'the wrong protocol is not accepted' 1 "$(status_of net_ufw_allows_dhcp us
 IVM_UFW_USER_RULES=$tmpdir/missing.rules
 check 'a missing rules file means "no rule"' 1 "$(status_of net_ufw_allows_dhcp usb0)"
 
+# --- the DHCP options ------------------------------------------------------
+
+# Two options with no value. A value would advertise the host as the gateway or
+# the DNS server again, which is exactly the state that leaves the tablet online
+# on paper and offline in practice.
+content=$(net_dhcp_scope_content)
+check_contains 'the router option is suppressed' 'dhcp-option=3' "$content"
+check_contains 'the DNS option is suppressed too' 'dhcp-option=6' "$content"
+check_lacks 'the router is not pointed anywhere' 'dhcp-option=3,' "$content"
+
+check 'the file this tool writes is recognised' 0 "$(status_of net_dhcp_scope_ok)"
+check 'and the mode is cable-only' cable-only "$(net_dhcp_scope_state)"
+
+cp -- "$IVM_DHCP_SCOPE_CONF" "$tmpdir/scope.bak"
+printf 'dhcp-option=3,10.42.0.1\n' >"$IVM_DHCP_SCOPE_CONF"
+check 'a file that names the host is not the one this tool writes' \
+    1 "$(status_of net_dhcp_scope_ok)"
+check 'and the mode is internet' internet "$(net_dhcp_scope_state)"
+
+: >"$IVM_DHCP_SCOPE_CONF"
+check 'an empty file is not accepted' 1 "$(status_of net_dhcp_scope_ok)"
+
+rm -f -- "$IVM_DHCP_SCOPE_CONF"
+check 'a missing file means the host is still the gateway' internet "$(net_dhcp_scope_state)"
+
+net_dhcp_scope_content >"$IVM_DHCP_SCOPE_CONF"
+chmod 000 "$IVM_DHCP_SCOPE_CONF"
+check 'a file that cannot be read is unknown, not a guess' unknown "$(net_dhcp_scope_state)"
+chmod 644 "$IVM_DHCP_SCOPE_CONF"
+
+# The server reads the directory once, when it starts. A file written after that
+# is on disk and not in effect, which is a state the report has to name.
+net_shared_dnsmasq_pid() { printf '4242'; }
+net_pid_start_epoch() { printf '%s' "$fake_start"; }
+net_path_mtime() { printf '%s' "$fake_mtime"; }
+
+fake_start=2000 fake_mtime=1000
+check 'a server that started after the file has read it' 0 "$(status_of net_dhcp_scope_loaded usb0)"
+fake_start=1000 fake_mtime=2000
+check 'a server older than the file has not read it' 1 "$(status_of net_dhcp_scope_loaded usb0)"
+
+net_shared_dnsmasq_pid() { return 1; }
+check 'no server is "cannot tell", never a verdict' 2 "$(status_of net_dhcp_scope_loaded usb0)"
+unset -f net_shared_dnsmasq_pid net_pid_start_epoch net_path_mtime
+
+# --- the evidence the run-time reports use -------------------------------
+
+# The kernel log is the only witness of a tablet that is really sending its
+# internet down the cable. A stub stands in for journalctl so the parsing is
+# tested without touching this machine's log.
+mkdir -p "$tmpdir/bin"
+cat >"$tmpdir/bin/journalctl" <<'EOF'
+#!/usr/bin/env bash
+cat <<'LOG'
+dic 14 00:30:05 host kernel: [UFW BLOCK] IN=usb0 OUT= MAC=aa:bb:cc:dd:ee:ff SRC=10.42.0.42 DST=10.42.0.1 LEN=64 PROTO=UDP SPT=65012 DPT=53 LEN=44
+dic 14 00:30:06 host kernel: [UFW BLOCK] IN=usb0 OUT= MAC=aa:bb:cc:dd:ee:ff SRC=10.42.0.42 DST=57.1.2.3 LEN=60 PROTO=TCP SPT=5000 DPT=443 LEN=40
+dic 14 00:30:07 host kernel: [UFW BLOCK] IN=usb0 OUT= MAC=aa:bb:cc:dd:ee:ff SRC=10.42.0.42 DST=10.42.0.1 LEN=64 PROTO=UDP SPT=68 DPT=67 LEN=44
+dic 14 00:30:08 host kernel: [UFW BLOCK] IN=wlan0 OUT= MAC=aa:bb:cc:dd:ee:ff SRC=10.42.0.42 DST=57.1.2.3 LEN=60 PROTO=TCP SPT=5000 DPT=443 LEN=40
+dic 14 00:30:09 host kernel: [UFW BLOCK] IN=usb0 OUT= MAC=aa:bb:cc:dd:ee:ff SRC=10.42.0.99 DST=57.1.2.3 LEN=60 PROTO=TCP SPT=5000 DPT=443 LEN=40
+dic 14 00:30:10 host kernel: [UFW ALLOW] IN=usb0 OUT= MAC=aa:bb:cc:dd:ee:ff SRC=10.42.0.42 DST=10.42.0.1 LEN=64 PROTO=UDP SPT=65012 DPT=53 LEN=44
+LOG
+EOF
+chmod +x "$tmpdir/bin/journalctl"
+save_path=$PATH
+PATH=$tmpdir/bin:$PATH
+check 'only internet-bound packets from the tablet are counted' 2 \
+    "$(net_peer_internet_attempts usb0 10.42.0.42 2)"
+check 'a peer that never appears counts zero' 0 \
+    "$(net_peer_internet_attempts usb0 10.42.0.77 2)"
+
+cat >"$tmpdir/bin/journalctl" <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+chmod +x "$tmpdir/bin/journalctl"
+check 'an unreadable log is "cannot tell"' 1 \
+    "$(status_of net_peer_internet_attempts usb0 10.42.0.42 2)"
+PATH=$save_path
+
 # --- a step prints, or runs ------------------------------------------------
 
 IVM_NET_STEPS=0 IVM_NET_APPLY=0
@@ -188,6 +274,24 @@ IVM_NET_STEPS=0 IVM_NET_APPLY=0
 capture _net_converge_profile usb0
 check 'a healthy, active profile needs no command' '' "$output"
 
+# The DHCP options are part of the link, so a link without them is not healthy
+# even when the profile is perfect.
+rm -f -- "$IVM_DHCP_SCOPE_CONF"
+IVM_NET_STEPS=0
+capture _net_converge_profile usb0
+check_contains 'the DHCP options are written' "write $IVM_DHCP_SCOPE_CONF" "$output"
+check_contains 'the file suppresses the gateway' 'dhcp-option=3' "$output"
+check_contains 'the link is reactivated so the tablet renews' \
+    'connection up iPad-USB-Tethering' "$output"
+write_line=$(awk '/plan.*write / { print NR; exit }' <<<"$output")
+up_line=$(awk '/connection up/ { print NR; exit }' <<<"$output")
+check 'the file is on disk before the server starts' yes \
+    "$([[ -n $write_line && -n $up_line && $write_line -lt $up_line ]] && printf yes || printf no)"
+check 'two commands: the file and the activation' 2 "$IVM_NET_STEPS"
+
+# Restored for the checks below, which are about the profile.
+net_dhcp_scope_content >"$IVM_DHCP_SCOPE_CONF"
+
 # --- an unhealthy profile --------------------------------------------------
 
 net_profile_healthy() { return 1; }
@@ -207,6 +311,47 @@ check_contains 'a profile is created on the interface' \
     'connection add type ethernet ifname usb0' "$output"
 check_contains 'the new profile is shared' 'ipv4.method shared' "$output"
 check_contains 'and it is activated' 'connection up ipad-usb' "$output"
+
+# --- a NetworkManager without the shared directory -------------------------
+
+IVM_DNSMASQ_SHARED_DIR=$tmpdir/absent-dir
+IVM_DHCP_SCOPE_CONF=$IVM_DNSMASQ_SHARED_DIR/99-ivm-usb-cable-only.conf
+net_profile_for_iface() { printf 'iPad-USB-Tethering'; }
+net_profile_healthy() { return 0; }
+net_profile_active() { return 0; }
+IVM_NET_STEPS=0
+capture _net_converge_profile usb0
+check_contains 'the directory is created first' \
+    "install -d -m 0755 $IVM_DNSMASQ_SHARED_DIR" "$output"
+check_contains 'then the options are written' "write $IVM_DHCP_SCOPE_CONF" "$output"
+IVM_DNSMASQ_SHARED_DIR=$tmpdir/dnsmasq-shared.d
+IVM_DHCP_SCOPE_CONF=$IVM_DNSMASQ_SHARED_DIR/99-ivm-usb-cable-only.conf
+
+# --- what the report says about the mode -----------------------------------
+
+net_shared_dnsmasq_args() {
+    printf -- '--conf-dir=%s --dhcp-range=10.42.0.10,10.42.0.254 ' "$IVM_DNSMASQ_SHARED_DIR"
+}
+net_peer_internet_attempts() { printf '0'; }
+
+IVM_COUNT_OK=0 IVM_COUNT_WARN=0 IVM_COUNT_FAIL=0 IVM_VERBOSE=1
+capture _net_report_scope usb0 ''
+check_contains 'a cable-only link is reported as healthy' 'cable-only' "$output"
+check 'and it is not a failure' 0 "$IVM_COUNT_FAIL"
+
+rm -f -- "$IVM_DHCP_SCOPE_CONF"
+IVM_COUNT_FAIL=0
+capture _net_report_scope usb0 ''
+check_contains 'a link that advertises the host is a failure' 'gateway' "$output"
+check_contains 'and it names the command that fixes it' 'ivm net up' "$output"
+check 'it counts as a failure' 1 "$IVM_COUNT_FAIL"
+
+net_dhcp_scope_content >"$IVM_DHCP_SCOPE_CONF"
+net_shared_dnsmasq_args() { printf -- '--conf-dir=/somewhere/else '; }
+IVM_COUNT_FAIL=0
+capture _net_report_scope usb0 ''
+check_contains 'a server that ignores the directory is named' 'does not read' "$output"
+check 'and it counts as a failure too' 1 "$IVM_COUNT_FAIL"
 
 # --- the Apple private interface ------------------------------------------
 

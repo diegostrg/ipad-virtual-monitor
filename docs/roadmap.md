@@ -42,6 +42,10 @@ before the previous phase is verified on real hardware.
 - [x] Mark the Apple private interface unmanaged, persistently
 - [x] Add the scoped DHCP firewall rule only if a known firewall is active
 - [x] Verify the DHCP handshake and report the iPad's address
+- [x] The cable is not the tablet's internet: the DHCP offer names no gateway
+      and no DNS server, so a development build can verify its profile and open
+- [x] Report the link mode and the packets the firewall dropped, and converge the
+      DHCP options from `ivm net up`
 - [x] Print every root command, ask once, then apply; `--dry-run` and `--yes`
 - [ ] firewalld and nftables: add the rule instead of describing it
 - [x] Verified build recipe for the Apple stack, with the exact versions and
@@ -88,6 +92,8 @@ before the previous phase is verified on real hardware.
 - [x] Bash tests for the Sunshine configuration writer
       (`tests/sunshine-conf.sh`)
 - [x] Shell completions (bash, zsh, fish)
+- [x] Launcher entries to turn the second screen on and off (`ivm on` / `ivm off`)
+- [x] `AUTOSTART`, off by default: nothing runs until it is asked for
 
 ## Phase 5 — Hardening and release
 

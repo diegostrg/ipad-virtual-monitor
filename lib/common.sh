@@ -84,14 +84,18 @@ have() {
 # or the permission, this does nothing at all. The timeout matters because a
 # wedged session bus would otherwise hang the supervisor's loop.
 ivm_notify() {
-    local title=$1 body=$2
+    local title=$1 body=$2 urgency=${3:-normal}
     [[ ${IVM_NOTIFY:-yes} == yes ]] || return 0
     have notify-send || return 0
+    case $urgency in
+        low|normal|critical) ;;
+        *) urgency=normal ;;
+    esac
     if have timeout; then
-        timeout 3 notify-send --app-name=ivm --urgency=normal --expire-time=5000 \
+        timeout 3 notify-send --app-name=ivm --urgency="$urgency" --expire-time=5000 \
             "$title" "$body" >/dev/null 2>&1 || true
     else
-        notify-send --app-name=ivm --urgency=normal --expire-time=5000 \
+        notify-send --app-name=ivm --urgency="$urgency" --expire-time=5000 \
             "$title" "$body" >/dev/null 2>&1 || true
     fi
     return 0

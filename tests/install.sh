@@ -187,7 +187,7 @@ check_contains 'it plans the link' "link the command at $IVM_INSTALL_BIN/ivm" "$
 check_contains 'it plans the stack, checked after cloning' \
     'check the Apple USB stack and build it if it is missing' "$text"
 check_contains 'it plans the network' 'set up the USB network' "$text"
-check_contains 'it plans the host' 'prepare Sunshine, the prep hook and the supervisor' "$text"
+check_contains 'it plans the host' 'prepare Sunshine, the prep hook, the supervisor and the launcher entries' "$text"
 check 'and creates nothing' 'no' "$([[ -e $IVM_INSTALL_DIR ]] && printf yes || printf no)"
 check 'nor downloads anything' 0 "$(count_calls 'git clone')"
 

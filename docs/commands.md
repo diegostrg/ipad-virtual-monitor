@@ -7,6 +7,7 @@ their plan and ask once.
 
 | Command | Root | Read-only |
 |---------|------|-----------|
+| `ivm on` / `ivm off` | no | no |
 | `ivm up` / `ivm down` | no | no |
 | `ivm status` | no | yes |
 | `ivm doctor` | no | yes |
@@ -23,20 +24,50 @@ Exit codes: `0` fine, `1` something is broken, `2` bad usage.
 
 ## `ivm up` and `ivm down`
 
-`ivm up` prepares the host. It is the only command that writes outside the
+`ivm up` prepares the host. It is the only command that writes things outside the
 compositor, and it says so line by line:
 
 - starts the Sunshine user service if it is not running;
 - sets `capture = wlr` and the `global_prep_cmd` hook in the Sunshine
   configuration, keeping a timestamped backup next to it — credentials and
   pairing data are never read or touched;
-- installs, enables and starts the supervisor's user unit.
+- installs, enables and starts the supervisor's user unit;
+- installs the two launcher entries (below).
 
 It never asks for root. Anything that needs it is printed as the command to run.
 
 `ivm down` undoes the runtime state — output removed, supervisor stopped — and
 leaves the configuration alone, so the next `ivm up` is instant. `ivm down --all`
-also stops Sunshine.
+also stops Sunshine and leaves neither service coming back with the next login.
+
+Whether the services return after a reboot is `AUTOSTART`, and it is `no` by
+default: the second screen is something you turn on when you need it, so a
+machine that is not being used as a tablet display stays quiet.
+
+## `ivm on` and `ivm off`
+
+The two commands the launcher entries call. They are `ivm up` and `ivm down
+--all` with a desktop notification at the end, because a launcher has no terminal
+and a message on stdout would never be seen:
+
+```text
+Second screen: on
+Connect from Moonlight to 10.42.0.1.
+```
+
+A failure is reported with a critical notification instead of being printed and
+lost. From a terminal they are ordinary commands and need no root.
+
+`ivm on` also writes two entries into `~/.local/share/applications`, so the whole
+thing can be turned on and off from the application menu:
+
+- **iPad second screen: on** — what you open before connecting from Moonlight;
+- **iPad second screen: off** — Sunshine stops, the output is removed, and
+  nothing comes back with the next login.
+
+The entries are marked with `X-IVM-Entry`, so a file with the same name that was
+not written by `ivm` is never overwritten. They follow `AUTOSTART`: with `no`,
+turning the screen on does not make it survive a reboot.
 
 ## `ivm status`
 
@@ -56,6 +87,7 @@ Layer 1 — USB device
 Layer 2 — USB network
   ok   usb0 has 10.42.0.1/24
   ok   a DHCP server is listening on UDP/67
+  ok   cable-only: the iPad keeps its own Wi-Fi for internet
 Layer 3 — Virtual output
   ok   MOONLIGHT exists: 2360x1640@60.00000 at 1920x0
 Layer 4 — Stream
@@ -80,7 +112,7 @@ shared network back every time the iPad appears, even across reboots. What can
 still be wrong is its configuration, and that is what `ivm net` looks at.
 
 ```bash
-ivm net status              # link, address, profile, DHCP, firewall
+ivm net status              # link, address, profile, DHCP, firewall, internet mode
 ivm net up --dry-run        # the plan, without running anything
 ivm net up                  # show the plan, ask once, then apply it
 ivm net down                # deactivate the shared connection
@@ -90,15 +122,27 @@ ivm net down                # deactivate the shared connection
 nothing to do and says so; otherwise it explains the change first:
 
 ```text
-  plan sudo nmcli connection modify iPad-USB-Tethering ipv4.method shared ...
-  plan sudo ufw allow in on usb0 to any port 67 proto udp
+  plan write /etc/NetworkManager/dnsmasq-shared.d/99-ivm-usb-cable-only.conf
+       dhcp-option=3
+       dhcp-option=6
+  plan sudo nmcli connection up iPad-USB-Tethering
 
-Apply 3 command(s) with sudo? [y/N]
+Apply 2 command(s) with sudo? [y/N]
 ```
+
+The first file is what keeps the tablet on its own internet: the DHCP offer names
+no gateway and no DNS server, so the tablet keeps the Wi-Fi it already had and the
+cable carries only the stream. Without it the tablet routes its internet down the
+cable, the firewall drops it, and an app installed from a development build
+refuses to open. The reasoning is in [usb-network.md](usb-network.md).
 
 It never removes anything you configured and never changes the firewall beyond
 one rule scoped to the USB interface. `--yes` skips the question for scripts;
 without a terminal it refuses to apply anything at all.
+
+`ivm net down` is the fallback for a machine where those options cannot be
+applied: the tablet falls back to its Wi-Fi and the next `net up` brings the
+cable back.
 
 ## `ivm deps`
 

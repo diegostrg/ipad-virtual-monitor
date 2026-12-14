@@ -30,7 +30,8 @@ Four layers, each one useless without the next:
 1. **USB link** — `usbmuxd` puts the iPad in the USB mode that exposes a CDC-NCM
    network interface.
 2. **Network** — NetworkManager shares that interface and hands the iPad an
-   address over DHCP; the firewall allows it.
+   address over DHCP, without a gateway: the tablet keeps its own Wi-Fi for
+   internet and the cable carries only the stream.
 3. **Display** — the compositor creates a virtual output that behaves like a real
    second monitor.
 4. **Stream** — Sunshine captures that output and serves it to Moonlight over the
@@ -85,9 +86,10 @@ bash install.sh
 ## Usage
 
 ```bash
-ivm up        # prepare the host
+ivm on        # turn the second screen on (also in the application menu)
 ivm status    # where things stand
 ivm doctor    # walk every layer when something is wrong
+ivm off       # and turn it off again: Sunshine too, until the next `on`
 ```
 
 Then connect from Moonlight. `status` and `doctor` are read-only, so run them as
@@ -97,14 +99,16 @@ often as you like.
 ivm status 0.1.0-dev
   host         CachyOS, hyprland 0.56.2
   network      usb0 10.42.0.1/24, iPad at 10.42.0.42
+  internet     own Wi-Fi (the cable carries the stream)
   sunshine     running, capturing with wlr
   prep hook    [{"do":"/home/you/.local/bin/ivm display prep"}]
   display      absent (created when a client connects)
-  supervisor   running
+  supervisor   running for this session only
 ```
 
 | Command | What it does |
 |---------|--------------|
+| `ivm on` / `off` | turn the second screen on and off, no terminal needed |
 | `ivm up` / `down` | prepare the host / undo the runtime state |
 | `ivm status` | one short screen with the state of every layer |
 | `ivm doctor` | read-only survey; `--report` prints a sanitized copy for an issue |
@@ -134,6 +138,7 @@ SCALE=1.6               # 0.5 to 4; must divide the size exactly
 FOLLOW_CLIENT=yes       # prefer the size and rate Moonlight requests
 GRACE=20                # seconds to wait before removing the output
 NOTIFY=yes              # desktop notice before Sunshine is restarted
+AUTOSTART=no            # keep Sunshine and the supervisor off until `ivm on`
 ```
 
 Values are validated and the file is parsed, never sourced.

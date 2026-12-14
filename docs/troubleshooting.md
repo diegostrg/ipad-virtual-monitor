@@ -19,6 +19,8 @@ failure is the one to fix. The matrix below is for reading the result.
 | Just plugged in: iPad on the bus, no `usbN` yet | 1 — enumeration | wait a few seconds |
 | Interface exists, iPad has no IP | 2 — DHCP/firewall | `ivm net status`, UFW UDP/67 |
 | Works until the iPad reconnects, then it never gets an address | 2 — firewall destination | the DHCP rule must not name an address |
+| The iPad has no internet with the cable in, and an app from a build will not open | 2 — DHCP options | `ivm status`, `ivm net status` |
+| `UFW BLOCK` lines from the iPad to port 53 or 443 | 2 — the cable is being used as the gateway | `ivm net up` |
 | Ping fails | 2 — addressing | `ip neigh show dev usb0` |
 | Ping works, Moonlight cannot find host | 2/4 — firewall or listening address | `ss -lntup` |
 | Moonlight connects, black screen | 3 — virtual output | `hyprctl monitors` |
@@ -140,6 +142,55 @@ of letting it negotiate:
 [keyfile]
 unmanaged-devices=interface-name:usb1
 ```
+
+### The iPad has no internet, and an app does not open
+
+The stream works, Safari on the tablet does not, and an app installed from a
+development build shows a dialog about the developer profile not being verified.
+
+It is one failure, not two: the tablet is told that this host is its gateway,
+sends its internet down the cable, and the default-deny firewall drops it. iPadOS
+concludes that it is online, so it never falls back to its Wi-Fi, and the check
+Apple performs on the first launch never completes.
+
+```bash
+ivm status      # one line says which mode the link is in
+ivm doctor      # Layer 2, first fail
+```
+
+```text
+  network      usb0 10.42.0.1/24, iPad at 10.42.0.42
+  internet     dropped by the firewall (4 in 2 min); run: ivm net up
+```
+
+The count comes from the kernel log, and it is the only witness of what the
+tablet is really doing:
+
+```bash
+journalctl -k | grep 'UFW BLOCK.*IN=usb0' | tail
+```
+
+Fix it with:
+
+```bash
+ivm net up      # writes the DHCP options and renews the lease
+```
+
+The lease has to be renewed for the new options to reach the tablet, which is why
+the command reactivates the connection. If the tablet still has no internet
+afterwards, its own Wi-Fi is off: the cable was never meant to provide internet.
+
+On a NetworkManager that does not read the shared dnsmasq directory, `ivm net
+status` says so. The fallback is to take the link down while the tablet installs
+and runs the app:
+
+```bash
+ivm net down
+ivm net up
+```
+
+The full explanation, and why NAT is not the answer, is in
+[usb-network.md](usb-network.md).
 
 ## Layer 3 — no virtual output
 

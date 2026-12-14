@@ -33,7 +33,7 @@ if [[ ! -r $IVM_LIB_DIR/common.sh ]]; then
 fi
 
 # shellcheck source=/dev/null
-for _module in common config platform usb network net hyprland sunshine display watch up status doctor deps completion; do
+for _module in common config platform usb network net hyprland sunshine display watch up launcher status doctor deps completion; do
     . "$IVM_LIB_DIR/$_module.sh"
 done
 unset _module
@@ -45,6 +45,8 @@ ivm $IVM_VERSION — an iPad as a second, extended display over USB-C
 Usage: ivm <command> [options]
 
 Everyday
+  on            Turn the second screen on (what the launcher entry runs)
+  off           Turn it off: Sunshine and the output, until the next `on`
   up            Prepare the host: Sunshine, its hook, the supervisor
   status        One screen with the state of every layer
   doctor        Check every layer and say what is broken (--report for an issue)
@@ -72,6 +74,8 @@ _ivm_help() {
     local topic=${1:-}
     case $topic in
         ''|-h|--help) usage; return "$IVM_EXIT_OK" ;;
+        on)       ivm_on --help ;;
+        off)      ivm_off --help ;;
         up)       ivm_up --help ;;
         down)     ivm_down --help ;;
         status)   ivm_status --help ;;
@@ -103,6 +107,8 @@ main() {
     fi
 
     case "$command" in
+        on)       ivm_on "$@" ;;
+        off)      ivm_off "$@" ;;
         up)       ivm_up "$@" ;;
         down)     ivm_down "$@" ;;
         status)   ivm_status "$@" ;;
