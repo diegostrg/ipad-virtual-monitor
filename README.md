@@ -109,6 +109,8 @@ ivm status 0.1.0-dev
 | Command | What it does |
 |---------|--------------|
 | `ivm on` / `off` | turn the second screen on and off, no terminal needed |
+| `ivm autostart` | whether `on` survives a login (default: no) |
+| `ivm config` | list, read or change any setting without editing the file |
 | `ivm up` / `down` | prepare the host / undo the runtime state |
 | `ivm status` | one short screen with the state of every layer |
 | `ivm doctor` | read-only survey; `--report` prints a sanitized copy for an issue |
@@ -141,7 +143,14 @@ NOTIFY=yes              # desktop notice before Sunshine is restarted
 AUTOSTART=no            # keep Sunshine and the supervisor off until `ivm on`
 ```
 
-Values are validated and the file is parsed, never sourced.
+Values are validated and the file is parsed, never sourced. They can also be
+changed without opening it:
+
+```bash
+ivm config                     # every key, its value and its default
+ivm config set SIDE left       # validated, writes only that line
+ivm config unset SIDE          # back to the default
+```
 
 A scale only sticks when it divides both dimensions into whole pixels, so pair it
 with the size it divides: `2360x1640` at `1.6` works, `1920x1334` falls back to

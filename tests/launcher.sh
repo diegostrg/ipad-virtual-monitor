@@ -146,5 +146,82 @@ status=0
 ivm_config_load >/dev/null 2>&1 || status=$?
 check 'a nonsense value is refused' 1 "$status"
 
+# --- the configuration writer ---------------------------------------------
+
+config=$tmpdir/config-test
+cat >"$config" <<'CFG'
+# keep this comment
+OUTPUT_NAME=MOONLIGHT
+AUTOSTART=no
+SCALE=1.6
+CFG
+IVM_CONFIG_FILE=$config
+
+status=0
+ivm_config_set AUTOSTART yes || status=$?
+check 'a value is written' 0 "$status"
+check 'the line changed' 'AUTOSTART=yes' "$(awk -F= '$1 == "AUTOSTART" { print }' "$config")"
+check 'comments survive' 1 "$(grep -c '^# keep this comment' "$config")"
+check 'other keys survive' 'OUTPUT_NAME=MOONLIGHT' \
+    "$(awk -F= '$1 == "OUTPUT_NAME" { print }' "$config")"
+
+status=0
+ivm_config_set AUTOSTART yes || status=$?
+check 'writing the same value again changes nothing' 1 "$status"
+
+status=0
+ivm_config_set FOO bar || status=$?
+check 'a key this tool does not know is refused' 2 "$status"
+
+missing=$tmpdir/config-new/deep/config
+IVM_CONFIG_FILE=$missing
+status=0
+ivm_config_set AUTOSTART no || status=$?
+check 'a missing file is created with the key' 0 "$status"
+check 'and the key is there' 1 "$(grep -c '^AUTOSTART=no$' "$missing")"
+
+# --- ivm autostart ---------------------------------------------------------
+
+# systemctl is stubbed: a test must never enable or disable the unit of the
+# machine running it.
+mkdir -p "$tmpdir/bin"
+cat >"$tmpdir/bin/systemctl" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$SYSTEMCTL_LOG"
+case $* in
+    *is-enabled*|*is-active*) exit 1 ;;
+esac
+exit 0
+STUB
+chmod +x "$tmpdir/bin/systemctl"
+export SYSTEMCTL_LOG=$tmpdir/systemctl.log
+: >"$SYSTEMCTL_LOG"
+PATH=$tmpdir/bin:$PATH
+
+IVM_CONFIG_FILE=$config
+ivm_config_set AUTOSTART no >/dev/null 2>&1 || true
+IVM_AUTOSTART=no
+capture ivm_autostart
+check 'reporting does not fail' 0 "$?"
+check_contains 'the report says what happens now' 'nothing starts until you run ivm on' "$output"
+
+capture ivm_autostart --dry-run on
+check_contains 'the dry run shows the write' 'plan write AUTOSTART=yes' "$output"
+check_contains 'and the unit change' 'systemctl --user enable ivm-watch' "$output"
+check 'the dry run writes nothing' no "$(awk -F= '$1 == "AUTOSTART" { print $2 }' "$config")"
+
+status=0
+ivm_autostart on >/dev/null 2>&1 || status=$?
+check 'on sets the value in the file' yes "$(awk -F= '$1 == "AUTOSTART" { print $2 }' "$config")"
+check_contains 'and enables the supervisor' '--user enable ivm-watch' "$(<"$SYSTEMCTL_LOG")"
+
+IVM_AUTOSTART=yes
+status=0
+ivm_autostart off >/dev/null 2>&1 || status=$?
+check 'off clears it again' no "$(awk -F= '$1 == "AUTOSTART" { print $2 }' "$config")"
+
+capture ivm_autostart bogus
+check 'a nonsense argument is a usage error' 2 "$?"
+
 printf '\n%d checks, %d failures\n' "$checks" "$failures"
 ((failures == 0))

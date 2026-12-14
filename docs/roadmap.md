@@ -94,6 +94,8 @@ before the previous phase is verified on real hardware.
 - [x] Shell completions (bash, zsh, fish)
 - [x] Launcher entries to turn the second screen on and off (`ivm on` / `ivm off`)
 - [x] `AUTOSTART`, off by default: nothing runs until it is asked for
+- [x] `ivm config`: every key listed, read, set and unset from the command line,
+      validated one key at a time
 
 ## Phase 5 — Hardening and release
 

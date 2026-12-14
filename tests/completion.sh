@@ -112,7 +112,7 @@ bash_complete() {
 }
 
 check 'every command is offered' \
-    'on off up down status net doctor display watch completion version help' \
+    'on off autostart config up down status net doctor display watch completion version help' \
     "$(bash_complete 'ivm ')"
 
 check 'a prefix narrows the commands' \
@@ -157,7 +157,7 @@ check 'the shells are offered' \
 # `ivm help <command>` takes the command's own name, so the topics have to be
 # discoverable from the prompt.
 check 'help offers the commands' \
-    'on off up down status net doctor display watch completion version help' \
+    'on off autostart config up down status net doctor display watch completion version help' \
     "$(bash_complete 'ivm help ')"
 
 # --- zsh -------------------------------------------------------------------

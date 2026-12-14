@@ -500,3 +500,100 @@ EOF
     ivm_notify 'Second screen: off' 'Sunshine and the virtual output are stopped.'
     return "$IVM_EXIT_OK"
 }
+
+# `ivm autostart` — the preference, never the state.
+#
+# The state is `ivm on` / `ivm off`; this decides whether the same two things come
+# back with the next login, and it can be changed without editing a file.
+ivm_autostart() {
+    local dry=0 value='' arg sunshine='' verb
+
+    for arg in "$@"; do
+        case $arg in
+            --dry-run) dry=1 ;;
+            --verbose|-v) IVM_VERBOSE=1 ;;
+            on|yes) value=yes ;;
+            off|no) value=no ;;
+            -h|--help)
+                cat <<'HELP'
+Usage: ivm autostart [on|off] [--dry-run]
+
+Without an argument, reports whether `ivm on` is meant to survive a login.
+
+  on    Sunshine and the supervisor start with your session
+  off   nothing starts until you run `ivm on` (the default)
+
+The value is written to the configuration file, replacing only that line, so the
+file never has to be edited by hand. It changes when the services start, not
+whether they are running now: `ivm on` and `ivm off` are for that. No root needed.
+HELP
+                return "$IVM_EXIT_OK"
+                ;;
+            *) ivm_error "autostart: unknown argument: $arg"; return "$IVM_EXIT_USAGE" ;;
+        esac
+    done
+
+    # A broken configuration must not lock the one command that can repair the
+    # line it would report, so the failure is only fatal for the report.
+    local config_status=0
+    ivm_config_load || config_status=$?
+
+    if [[ -z $value ]]; then
+        ((config_status == 0)) || return "$IVM_EXIT_PROBLEMS"
+        printf '%sivm autostart%s\n' "$IVM_C_BOLD" "$IVM_C_RESET"
+        if [[ $IVM_AUTOSTART == yes ]]; then
+            ivm_ok 'Sunshine and the supervisor start with your session'
+            ivm_detail 'turn it off with: ivm autostart off'
+        else
+            ivm_ok 'nothing starts until you run ivm on'
+            ivm_detail 'turn it on with: ivm autostart on'
+        fi
+        ivm_detail "configuration: $IVM_CONFIG_FILE"
+        return "$IVM_EXIT_OK"
+    fi
+
+    printf '%sivm autostart %s%s\n' "$IVM_C_BOLD" "$value" "$IVM_C_RESET"
+    sunshine=$(sunshine_unit 2>/dev/null) || sunshine=''
+    verb=enable
+    if [[ $value == no ]]; then
+        verb=disable
+    fi
+
+    if ((dry)); then
+        printf '  %splan%s write AUTOSTART=%s in %s\n' \
+            "$IVM_C_YELLOW" "$IVM_C_RESET" "$value" "$IVM_CONFIG_FILE"
+        printf '  %splan%s systemctl --user %s ivm-watch\n' \
+            "$IVM_C_YELLOW" "$IVM_C_RESET" "$verb"
+        if [[ -n $sunshine ]]; then
+            printf '  %splan%s systemctl --user %s %s\n' \
+                "$IVM_C_YELLOW" "$IVM_C_RESET" "$verb" "$sunshine"
+        fi
+        printf '\nPlan only: nothing was written\n'
+        return "$IVM_EXIT_OK"
+    fi
+
+    local result=0
+    ivm_config_set AUTOSTART "$value" || result=$?
+    case $result in
+        0) ivm_ok "AUTOSTART=$value written to $IVM_CONFIG_FILE" ;;
+        1) ivm_ok "AUTOSTART was already $value" ;;
+        *)
+            ivm_fail "could not write $IVM_CONFIG_FILE"
+            ivm_detail 'check the permissions of that file and its directory'
+            return "$IVM_EXIT_PROBLEMS"
+            ;;
+    esac
+
+    IVM_AUTOSTART=$value
+    _up_persist ivm-watch
+    if [[ -n $sunshine ]]; then
+        _up_persist "$sunshine"
+    else
+        ivm_info 'no Sunshine user service is installed'
+    fi
+
+    if [[ $value == yes ]] && ! systemctl --user is-active --quiet ivm-watch 2>/dev/null; then
+        ivm_info 'they start with the next login; for now, run: ivm on'
+    fi
+    return "$IVM_EXIT_OK"
+}

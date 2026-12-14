@@ -8,6 +8,8 @@ their plan and ask once.
 | Command | Root | Read-only |
 |---------|------|-----------|
 | `ivm on` / `ivm off` | no | no |
+| `ivm autostart` | no | no |
+| `ivm config` | no | no |
 | `ivm up` / `ivm down` | no | no |
 | `ivm status` | no | yes |
 | `ivm doctor` | no | yes |
@@ -68,6 +70,46 @@ thing can be turned on and off from the application menu:
 The entries are marked with `X-IVM-Entry`, so a file with the same name that was
 not written by `ivm` is never overwritten. They follow `AUTOSTART`: with `no`,
 turning the screen on does not make it survive a reboot.
+
+## `ivm autostart`
+
+The preference behind `AUTOSTART`, without editing a file:
+
+```bash
+ivm autostart            # what happens with the next login
+ivm autostart on         # Sunshine and the supervisor come back by themselves
+ivm autostart off        # nothing starts until `ivm on` (the default)
+ivm autostart on --dry-run   # the file line and the two systemctl calls
+```
+
+It rewrites only the `AUTOSTART` line of `~/.config/ivm/config`; comments, order
+and every other key stay exactly as they were, and a second run says it was
+already set. It changes when the services start, not whether they run now:
+`ivm on` and `ivm off` are for that. No root is needed.
+
+`ivm autostart on|off` is the shortcut for `ivm config set AUTOSTART on|off`.
+
+## `ivm config`
+
+Every key can be read and changed without opening an editor:
+
+```bash
+ivm config                       # key, value and default, in one table
+ivm config get SIDE              # left
+ivm config set SIDE left         # validated, written in place
+ivm config unset SIDE            # back to the default
+ivm config set FPS 120 --dry-run # the line that would change
+```
+
+`set` refuses a value the rest of the tool would fail on — a side it cannot place,
+a scale outside 0.5–4, a grace period longer than ten minutes — and names the key
+that is wrong. It edits only that line: comments, order and every other key stay
+as they are, and a second run answers "was already". `unset` removes the line, so
+the default applies again.
+
+Changing a key also says when it takes effect: most are read when the output is
+created, `GRACE` when the supervisor starts, and `AUTOSTART` immediately, because
+the two services follow it.
 
 ## `ivm status`
 

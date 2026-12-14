@@ -77,7 +77,7 @@ _ivm_completion() {
     fi
 
     if ((COMP_CWORD == 1)); then
-        COMPREPLY=($(compgen -W 'on off up down status net doctor display watch completion version help' -- "$cur"))
+        COMPREPLY=($(compgen -W 'on off autostart config up down status net doctor display watch completion version help' -- "$cur"))
         return
     fi
 
@@ -105,15 +105,41 @@ _ivm_completion() {
         on|up|status)
             COMPREPLY=($(compgen -W '--verbose --help' -- "$cur"))
             ;;
+        autostart)
+            # The value first: `ivm autostart <on|off>`, then the flags.
+            case ${COMP_WORDS[COMP_CWORD]} in
+                -*) COMPREPLY=($(compgen -W '--dry-run --verbose --help' -- "$cur")) ;;
+                *) COMPREPLY=($(compgen -W 'on off' -- "$cur")) ;;
+            esac
+            ;;
         down)
             COMPREPLY=($(compgen -W '--all --help' -- "$cur"))
+            ;;
+        config)
+            if ((COMP_CWORD == 2)); then
+                COMPREPLY=($(compgen -W 'list get set unset help' -- "$cur"))
+                return
+            fi
+            case ${COMP_WORDS[2]} in
+                get|unset)
+                    COMPREPLY=($(compgen -W 'OUTPUT_NAME SIDE WIDTH HEIGHT FPS SCALE FOLLOW_CLIENT GRACE NOTIFY AUTOSTART' -- "$cur"))
+                    ;;
+                set)
+                    if ((COMP_CWORD == 3)); then
+                        COMPREPLY=($(compgen -W 'OUTPUT_NAME SIDE WIDTH HEIGHT FPS SCALE FOLLOW_CLIENT GRACE NOTIFY AUTOSTART' -- "$cur"))
+                    else
+                        COMPREPLY=($(compgen -W '--dry-run --verbose --help' -- "$cur"))
+                    fi
+                    ;;
+                *) COMPREPLY=($(compgen -W '--verbose --help' -- "$cur")) ;;
+            esac
             ;;
         completion)
             COMPREPLY=($(compgen -W 'bash zsh fish' -- "$cur"))
             ;;
         help)
             # `ivm help <command>`: the same list, so the topics are discoverable.
-            COMPREPLY=($(compgen -W 'on off up down status net doctor display watch completion version help' -- "$cur"))
+            COMPREPLY=($(compgen -W 'on off autostart config up down status net doctor display watch completion version help' -- "$cur"))
             ;;
         *)
             COMPREPLY=($(compgen -W '--help' -- "$cur"))
@@ -139,6 +165,8 @@ _ivm() {
     commands=(
         'on:turn the second screen on (the launcher entry)'
         'off:turn it off: Sunshine and the output'
+        'autostart:whether on survives a login'
+        'config:list, read or change a setting'
         'up:prepare the host: Sunshine, its hook and the supervisor'
         'down:remove the output and stop the supervisor'
         'status:one-screen summary of the current state'
@@ -165,6 +193,8 @@ _ivm() {
             case $words[1] in
                 on) _ivm_on ;;
                 off) _ivm_off ;;
+                autostart) _ivm_autostart ;;
+                config) _ivm_config ;;
                 up) _ivm_up ;;
                 down) _ivm_down ;;
                 status) _ivm_status ;;
@@ -188,6 +218,24 @@ _ivm_on() {
 _ivm_off() {
     _arguments -s \
         '(- *)'{-h,--help}'[print help]'
+}
+
+_ivm_autostart() {
+    _arguments -s \
+        '--dry-run[show the change without writing it]' \
+        '--verbose[show the detail behind each check]' \
+        '(- *)'{-h,--help}'[print help]' \
+        '1:value:(on off)'
+}
+
+_ivm_config() {
+    _arguments -s -C \
+        '--dry-run[print the change without writing it]' \
+        '--verbose[show the detail behind each check]' \
+        '(- *)'{-h,--help}'[print help]' \
+        '1:subcommand:(list get set unset)' \
+        '2:key:(OUTPUT_NAME SIDE WIDTH HEIGHT FPS SCALE FOLLOW_CLIENT GRACE NOTIFY AUTOSTART)' \
+        '3:value:'
 }
 
 _ivm_up() {
@@ -296,6 +344,8 @@ complete -c ivm -f
 # Commands.
 complete -c ivm -n __fish_use_subcommand -a on -d 'Turn the second screen on'
 complete -c ivm -n __fish_use_subcommand -a off -d 'Turn it off: Sunshine and the output'
+complete -c ivm -n __fish_use_subcommand -a autostart -d 'Whether on survives a login'
+complete -c ivm -n __fish_use_subcommand -a config -d 'List, read or change a setting'
 complete -c ivm -n __fish_use_subcommand -a up -d 'Prepare the host: Sunshine, its hook, the supervisor'
 complete -c ivm -n __fish_use_subcommand -a down -d 'Remove the output and stop the supervisor'
 complete -c ivm -n __fish_use_subcommand -a status -d 'One-screen summary of the current state'
@@ -313,12 +363,21 @@ complete -c ivm -s h -l help -d 'Print help'
 complete -c ivm -n __fish_use_subcommand -s v -l version -d 'Print the version'
 
 # `ivm help <command>`.
-complete -c ivm -n '__fish_seen_subcommand_from help' -a 'on off up down status net doctor display watch completion version help'
+complete -c ivm -n '__fish_seen_subcommand_from help' -a 'on off autostart config up down status net doctor display watch completion version help'
 
 # net.
 complete -c ivm -n '__fish_seen_subcommand_from net; and not __fish_seen_subcommand_from status up down help' -a status -d 'Report the USB network, read-only'
 complete -c ivm -n '__fish_seen_subcommand_from net; and not __fish_seen_subcommand_from status up down help' -a up -d 'Make it work: profile, NetworkManager, firewall'
 complete -c ivm -n '__fish_seen_subcommand_from net; and not __fish_seen_subcommand_from status up down help' -a down -d 'Deactivate the shared connection'
+complete -c ivm -n '__fish_seen_subcommand_from autostart; and not __fish_seen_subcommand_from on off help' -a on -d 'Start with your session'
+complete -c ivm -n '__fish_seen_subcommand_from autostart; and not __fish_seen_subcommand_from on off help' -a off -d 'Nothing until ivm on'
+complete -c ivm -n '__fish_seen_subcommand_from autostart' -l dry-run -d 'Show the change without writing it'
+complete -c ivm -n '__fish_seen_subcommand_from config; and not __fish_seen_subcommand_from list get set unset help' -a list -d 'Every key, its value and its default'
+complete -c ivm -n '__fish_seen_subcommand_from config; and not __fish_seen_subcommand_from list get set unset help' -a get -d 'Print one value'
+complete -c ivm -n '__fish_seen_subcommand_from config; and not __fish_seen_subcommand_from list get set unset help' -a set -d 'Change one value'
+complete -c ivm -n '__fish_seen_subcommand_from config; and not __fish_seen_subcommand_from list get set unset help' -a unset -d 'Go back to the default'
+complete -c ivm -n '__fish_seen_subcommand_from config; and __fish_seen_subcommand_from get set unset' -a 'OUTPUT_NAME SIDE WIDTH HEIGHT FPS SCALE FOLLOW_CLIENT GRACE NOTIFY AUTOSTART'
+complete -c ivm -n '__fish_seen_subcommand_from config; and __fish_seen_subcommand_from set unset' -l dry-run -d 'Show the change without writing it'
 complete -c ivm -n '__fish_seen_subcommand_from net' -l dry-run -d 'Print the plan without applying it'
 complete -c ivm -n '__fish_seen_subcommand_from net; and __fish_seen_subcommand_from up down' -l yes -d 'Apply without asking'
 complete -c ivm -n '__fish_seen_subcommand_from net; and __fish_seen_subcommand_from status' -l verbose -d 'Show the detail behind each check'
